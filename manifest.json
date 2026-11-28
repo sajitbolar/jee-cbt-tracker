@@ -1,7 +1,7 @@
 {
   "name": "JEE CBT Practice & Mistake Tracker",
   "short_name": "JEE CBT",
-  "description": "Offline-first NTA-style JEE practice tracker, CBT timer, provisional scoring engine, external mock logger, and mistake log.",
+  "description": "Offline-first NTA-style JEE practice tracker, CBT timer, provisional scoring engine, and mistake log.",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "any",

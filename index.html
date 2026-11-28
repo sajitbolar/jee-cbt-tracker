@@ -631,7 +631,7 @@
       border: 1px solid var(--border-strong);
       border-radius: var(--radius);
       width: 100%;
-      max-width: 560px;
+      max-width: 540px;
       max-height: 90vh;
       overflow-y: auto;
       padding: 18px;
@@ -651,7 +651,6 @@
       border-radius: 6px;
       overflow: hidden;
       border: 1px solid var(--border-strong);
-      background: #000;
     }
     .img-thumb-wrap img {
       width: 100%;
@@ -671,13 +670,6 @@
       color: #fff;
       font-size: 13px;
       border-radius: 4px;
-    }
-
-    .upload-box {
-      border: 1px dashed var(--border-strong);
-      background: var(--bg-base);
-      border-radius: var(--radius-sm);
-      padding: 10px 12px;
     }
 
     .crop-canvas-wrap {
@@ -723,7 +715,7 @@
      * 1. INDEXEDDB PERSISTENCE LAYER (OFFLINE-FIRST, ZERO BACKEND)
      *************************************************************************/
     const DB_NAME = 'JeeCbtPracticeDB';
-    const DB_VERSION = 2;
+    const DB_VERSION = 1;
 
     function openDB() {
       return new Promise((resolve, reject) => {
@@ -741,9 +733,6 @@
           }
           if (!db.objectStoreNames.contains('activeSession')) {
             db.createObjectStore('activeSession', { keyPath: 'id' });
-          }
-          if (!db.objectStoreNames.contains('externalMocks')) {
-            db.createObjectStore('externalMocks', { keyPath: 'id' });
           }
         };
         req.onsuccess = () => resolve(req.result);
@@ -955,11 +944,10 @@
     ];
 
     const state = {
-      route: 'home', // 'home' | 'create' | 'test' | 'results' | 'folder' | 'mistakes' | 'external-mocks'
+      route: 'home',
       folders: [],
       sessions: [],
       mistakes: [],
-      externalMocks: [],
       activeSession: null,
       selectedFolderId: null,
       selectedSessionId: null,
@@ -971,7 +959,6 @@
         date: '',
         status: 'all'
       },
-      externalMockFilterFolder: '',
       sidebarOpen: false,
       modal: null,
       deferredInstallPrompt: null
@@ -1222,6 +1209,11 @@
       render();
     }
 
+    /**
+     * Switches the active question cleanly between 'mcq' and 'numerical'.
+     * If no answer is recorded yet, switches immediately without prompting.
+     * If an answer is already recorded, warns before clearing the incompatible value.
+     */
     async function switchQuestionMode(newMode) {
       const s = state.activeSession;
       if (!s || s.isPaused) return;
@@ -1254,6 +1246,7 @@
       render();
     }
 
+    // NTA Action 1: Mark & Next (Green)
     async function actionMarkAndNext() {
       const s = state.activeSession;
       if (!s || s.isPaused) return;
@@ -1267,6 +1260,7 @@
       }
     }
 
+    // NTA Action 2: Skip (Red)
     async function actionSkip() {
       const s = state.activeSession;
       if (!s || s.isPaused) return;
@@ -1280,6 +1274,7 @@
       }
     }
 
+    // NTA Action 3: Mark & Mark for Review (Green/Yellow)
     async function actionMarkAndReview() {
       const s = state.activeSession;
       if (!s || s.isPaused) return;
@@ -1294,6 +1289,7 @@
       }
     }
 
+    // NTA Action 4: Mark for Review (Yellow)
     async function actionMarkForReview() {
       const s = state.activeSession;
       if (!s || s.isPaused) return;
@@ -1308,12 +1304,14 @@
       }
     }
 
+    // NTA Action 5: Previous
     async function actionPrevious() {
       const s = state.activeSession;
       if (!s || s.isPaused || s.currentIndex === 0) return;
       await navigateToQuestion(s.currentIndex - 1);
     }
 
+    // NTA Action 6: Clear Answer (preserves review flag & timing)
     async function actionClearAnswer() {
       const s = state.activeSession;
       if (!s || s.isPaused) return;
@@ -1410,9 +1408,114 @@
     }
 
     /*************************************************************************
-     * 6. SHARED IMAGE COMPRESSION & CANVAS CROPPER ENGINE
+     * 6. MISTAKE LOG & IMAGE CROPPER ENGINE
      *************************************************************************/
-    function compressFilesToDataUrls(files, callback) {
+    const mistakeDraft = {
+      id: null,
+      sessionId: null,
+      sessionName: '',
+      questionNumber: null,
+      yourAnswer: '',
+      correctAnswer: '',
+      subject: '',
+      topic: '',
+      category: 'Conceptual error',
+      notes: '',
+      resolved: false,
+      revisitCount: 0,
+      images: [],
+      linkedAttempts: []
+    };
+
+    function openMistakeModal(sessionId, qNumber, existingMistakeId = null) {
+      if (existingMistakeId) {
+        const m = state.mistakes.find((x) => x.id === existingMistakeId);
+        if (!m) return;
+        Object.assign(mistakeDraft, JSON.parse(JSON.stringify(m)));
+        state.modal = { type: 'mistake-form', data: { isEdit: true } };
+        render();
+        return;
+      }
+
+      const sess = state.sessions.find((x) => x.id === sessionId);
+      const q = sess ? sess.questions.find((x) => x.number === qNumber) : null;
+
+      const duplicate = state.mistakes.find(
+        (m) => m.sessionId === sessionId && m.questionNumber === qNumber
+      );
+
+      if (duplicate) {
+        state.modal = {
+          type: 'duplicate-mistake',
+          data: { existing: duplicate, session: sess, question: q }
+        };
+        render();
+        return;
+      }
+
+      Object.assign(mistakeDraft, {
+        id: uid('mst'),
+        sessionId: sess ? sess.id : null,
+        sessionName: sess ? sess.name : 'Manual Entry',
+        questionNumber: q ? q.number : null,
+        yourAnswer: q ? formatAnswer(q) : '',
+        correctAnswer: '',
+        subject: sess && sess.subject ? sess.subject : '',
+        topic: '',
+        category: 'Conceptual error',
+        notes: '',
+        resolved: false,
+        revisitCount: 0,
+        images: [],
+        linkedAttempts: sess && q ? [{
+          sessionId: sess.id,
+          sessionName: sess.name,
+          questionNumber: q.number,
+          yourAnswer: formatAnswer(q),
+          date: sess.submittedAt || sess.createdAt
+        }] : []
+      });
+
+      state.modal = { type: 'mistake-form', data: { isEdit: false } };
+      render();
+    }
+
+    async function linkAttemptToExistingMistake(mistakeId, sessionId, qNumber) {
+      const m = state.mistakes.find((x) => x.id === mistakeId);
+      const sess = state.sessions.find((x) => x.id === sessionId);
+      const q = sess ? sess.questions.find((x) => x.number === qNumber) : null;
+      if (!m || !sess || !q) return;
+
+      m.linkedAttempts = m.linkedAttempts || [];
+      m.linkedAttempts.push({
+        sessionId: sess.id,
+        sessionName: sess.name,
+        questionNumber: q.number,
+        yourAnswer: formatAnswer(q),
+        date: new Date().toISOString()
+      });
+      m.revisitCount = (m.revisitCount || 0) + 1;
+      m.lastRevisitedAt = new Date().toISOString();
+      await dbPut('mistakes', m);
+      state.mistakes = await dbGetAll('mistakes');
+      state.modal = null;
+      render();
+    }
+
+    async function saveMistakeEntry() {
+      const existingIdx = state.mistakes.findIndex((x) => x.id === mistakeDraft.id);
+      const entry = {
+        ...JSON.parse(JSON.stringify(mistakeDraft)),
+        createdAt: existingIdx >= 0 ? state.mistakes[existingIdx].createdAt : new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      await dbPut('mistakes', entry);
+      state.mistakes = await dbGetAll('mistakes');
+      state.modal = null;
+      render();
+    }
+
+    function handleMistakeImageUpload(files) {
       if (!files || files.length === 0) return;
       Array.from(files).forEach((file) => {
         const reader = new FileReader();
@@ -1437,7 +1540,7 @@
             const ctx = canvas.getContext('2d');
             ctx.drawImage(img, 0, 0, w, h);
             const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-            callback(dataUrl);
+            mistakeDraft.images.push(dataUrl);
             render();
           };
           img.src = e.target.result;
@@ -1448,25 +1551,20 @@
 
     let cropState = null;
 
-    function openCropperModal(targetType, imgIndex) {
-      let src = null;
-      if (targetType === 'mistake') src = mistakeDraft.images[imgIndex];
-      else if (targetType === 'ext-scorecard') src = externalMockDraft.scorecardImages[imgIndex];
-      else if (targetType === 'ext-mistake') src = externalMockDraft.mistakeImages[imgIndex];
+    function openCropperModal(imgIndex) {
+      const src = mistakeDraft.images[imgIndex];
       if (!src) return;
-
       const img = new Image();
       img.onload = () => {
         cropState = {
-          targetType,
           imgIndex,
           img,
           dragging: false,
           startX: 0,
           startY: 0,
-          rect: { x: 0.08, y: 0.08, w: 0.84, h: 0.84 }
+          rect: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 }
         };
-        state.modal = { type: 'crop-image', data: { targetType, imgIndex } };
+        state.modal = { type: 'crop-image', data: { imgIndex } };
         render();
         setTimeout(drawCropCanvas, 30);
       };
@@ -1548,7 +1646,7 @@
 
     function applyCrop() {
       if (!cropState) return;
-      const { img, rect, imgIndex, targetType } = cropState;
+      const { img, rect, imgIndex } = cropState;
       const out = document.createElement('canvas');
       const sx = Math.round(rect.x * img.width);
       const sy = Math.round(rect.y * img.height);
@@ -1557,287 +1655,14 @@
       out.width = sw;
       out.height = sh;
       out.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
-      const croppedUrl = out.toDataURL('image/jpeg', 0.88);
-
-      if (targetType === 'mistake') {
-        mistakeDraft.images[imgIndex] = croppedUrl;
-        cropState = null;
-        state.modal = { type: 'mistake-form', data: { isEdit: !!mistakeDraft.createdAt } };
-      } else {
-        if (targetType === 'ext-scorecard') externalMockDraft.scorecardImages[imgIndex] = croppedUrl;
-        if (targetType === 'ext-mistake') externalMockDraft.mistakeImages[imgIndex] = croppedUrl;
-        cropState = null;
-        state.modal = { type: 'external-mock-form', data: { isEdit: !!externalMockDraft.createdAt } };
-      }
-      render();
-    }
-
-    function cancelCrop() {
-      if (!cropState) return;
-      const { targetType } = cropState;
+      mistakeDraft.images[imgIndex] = out.toDataURL('image/jpeg', 0.88);
       cropState = null;
-      if (targetType === 'mistake') {
-        state.modal = { type: 'mistake-form', data: { isEdit: !!mistakeDraft.createdAt } };
-      } else {
-        state.modal = { type: 'external-mock-form', data: { isEdit: !!externalMockDraft.createdAt } };
-      }
+      state.modal = { type: 'mistake-form', data: { isEdit: !!mistakeDraft.createdAt } };
       render();
     }
 
     /*************************************************************************
-     * 7. MISTAKE LOG ENGINE (WITH MULTI-PHOTO UPLOAD & CROP)
-     *************************************************************************/
-    const mistakeDraft = {
-      id: null,
-      sessionId: null,
-      sessionName: '',
-      questionNumber: null,
-      yourAnswer: '',
-      correctAnswer: '',
-      subject: '',
-      topic: '',
-      category: 'Conceptual error',
-      notes: '',
-      resolved: false,
-      revisitCount: 0,
-      images: [],
-      linkedAttempts: []
-    };
-
-    function openMistakeModal(sessionId, qNumber, existingMistakeId = null, presetMeta = null) {
-      if (existingMistakeId) {
-        const m = state.mistakes.find((x) => x.id === existingMistakeId);
-        if (!m) return;
-        Object.assign(mistakeDraft, JSON.parse(JSON.stringify(m)));
-        mistakeDraft.images = mistakeDraft.images || [];
-        state.modal = { type: 'mistake-form', data: { isEdit: true } };
-        render();
-        return;
-      }
-
-      const sess = sessionId ? state.sessions.find((x) => x.id === sessionId) : null;
-      const q = sess && qNumber ? sess.questions.find((x) => x.number === qNumber) : null;
-
-      if (sess && q) {
-        const duplicate = state.mistakes.find(
-          (m) => m.sessionId === sessionId && m.questionNumber === qNumber
-        );
-        if (duplicate) {
-          state.modal = {
-            type: 'duplicate-mistake',
-            data: { existing: duplicate, session: sess, question: q }
-          };
-          render();
-          return;
-        }
-      }
-
-      Object.assign(mistakeDraft, {
-        id: uid('mst'),
-        sessionId: sess ? sess.id : (presetMeta?.externalMockId || null),
-        sessionName: sess ? sess.name : (presetMeta?.sessionName || 'Manual Entry'),
-        questionNumber: q ? q.number : null,
-        yourAnswer: q ? formatAnswer(q) : '',
-        correctAnswer: '',
-        subject: sess && sess.subject ? sess.subject : (presetMeta?.subject || ''),
-        topic: '',
-        category: 'Conceptual error',
-        notes: '',
-        resolved: false,
-        revisitCount: 0,
-        images: [],
-        linkedAttempts: sess && q ? [{
-          sessionId: sess.id,
-          sessionName: sess.name,
-          questionNumber: q.number,
-          yourAnswer: formatAnswer(q),
-          date: sess.submittedAt || sess.createdAt
-        }] : []
-      });
-
-      state.modal = { type: 'mistake-form', data: { isEdit: false } };
-      render();
-    }
-
-    async function linkAttemptToExistingMistake(mistakeId, sessionId, qNumber) {
-      const m = state.mistakes.find((x) => x.id === mistakeId);
-      const sess = state.sessions.find((x) => x.id === sessionId);
-      const q = sess ? sess.questions.find((x) => x.number === qNumber) : null;
-      if (!m || !sess || !q) return;
-
-      m.linkedAttempts = m.linkedAttempts || [];
-      m.linkedAttempts.push({
-        sessionId: sess.id,
-        sessionName: sess.name,
-        questionNumber: q.number,
-        yourAnswer: formatAnswer(q),
-        date: new Date().toISOString()
-      });
-      m.revisitCount = (m.revisitCount || 0) + 1;
-      m.lastRevisitedAt = new Date().toISOString();
-      await dbPut('mistakes', m);
-      state.mistakes = await dbGetAll('mistakes');
-      state.modal = null;
-      render();
-    }
-
-    async function saveMistakeEntry() {
-      const existingIdx = state.mistakes.findIndex((x) => x.id === mistakeDraft.id);
-      const entry = {
-        ...JSON.parse(JSON.stringify(mistakeDraft)),
-        createdAt: existingIdx >= 0 ? state.mistakes[existingIdx].createdAt : new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      };
-      await dbPut('mistakes', entry);
-      state.mistakes = await dbGetAll('mistakes');
-      state.modal = null;
-      render();
-    }
-
-    function handleMistakeImageUpload(files) {
-      compressFilesToDataUrls(files, (dataUrl) => {
-        mistakeDraft.images.push(dataUrl);
-      });
-    }
-
-    /*************************************************************************
-     * 8. EXTERNAL MOCK TEST LOGS (SCORECARD SCREENSHOTS + MISTAKE PHOTOS)
-     *************************************************************************/
-    const externalMockDraft = {
-      id: null,
-      title: '',
-      sourceApp: '',
-      testDate: '',
-      folderId: '',
-      durationMinutes: '',
-      score: '',
-      maxMarks: '',
-      percentile: '',
-      accuracyPct: '',
-      physics: '',
-      chemistry: '',
-      maths: '',
-      notes: '',
-      scorecardImages: [],
-      mistakeImages: [],
-      createdAt: null
-    };
-
-    function openExternalMockModal(existingId = null) {
-      if (existingId) {
-        const m = state.externalMocks.find((x) => x.id === existingId);
-        if (!m) return;
-        Object.assign(externalMockDraft, {
-          id: m.id,
-          title: m.title || '',
-          sourceApp: m.sourceApp || '',
-          testDate: m.testDate || new Date().toISOString().slice(0, 10),
-          folderId: m.folderId || '',
-          durationMinutes: m.durationMinutes !== null && m.durationMinutes !== undefined ? String(m.durationMinutes) : '',
-          score: m.score !== null && m.score !== undefined ? String(m.score) : '',
-          maxMarks: m.maxMarks !== null && m.maxMarks !== undefined ? String(m.maxMarks) : '',
-          percentile: m.percentile !== null && m.percentile !== undefined ? String(m.percentile) : '',
-          accuracyPct: m.accuracyPct !== null && m.accuracyPct !== undefined ? String(m.accuracyPct) : '',
-          physics: m.physics !== null && m.physics !== undefined ? String(m.physics) : '',
-          chemistry: m.chemistry !== null && m.chemistry !== undefined ? String(m.chemistry) : '',
-          maths: m.maths !== null && m.maths !== undefined ? String(m.maths) : '',
-          notes: m.notes || '',
-          scorecardImages: Array.isArray(m.scorecardImages) ? [...m.scorecardImages] : [],
-          mistakeImages: Array.isArray(m.mistakeImages) ? [...m.mistakeImages] : [],
-          createdAt: m.createdAt || null
-        });
-        state.modal = { type: 'external-mock-form', data: { isEdit: true } };
-        render();
-        return;
-      }
-
-      Object.assign(externalMockDraft, {
-        id: uid('extmock'),
-        title: '',
-        sourceApp: '',
-        testDate: new Date().toISOString().slice(0, 10),
-        folderId: '',
-        durationMinutes: '',
-        score: '',
-        maxMarks: '',
-        percentile: '',
-        accuracyPct: '',
-        physics: '',
-        chemistry: '',
-        maths: '',
-        notes: '',
-        scorecardImages: [],
-        mistakeImages: [],
-        createdAt: null
-      });
-      state.modal = { type: 'external-mock-form', data: { isEdit: false } };
-      render();
-    }
-
-    function handleExtScorecardUpload(files) {
-      compressFilesToDataUrls(files, (dataUrl) => {
-        externalMockDraft.scorecardImages.push(dataUrl);
-      });
-    }
-
-    function handleExtMistakeUpload(files) {
-      compressFilesToDataUrls(files, (dataUrl) => {
-        externalMockDraft.mistakeImages.push(dataUrl);
-      });
-    }
-
-    function parseOptNum(val) {
-      if (val === null || val === undefined || String(val).trim() === '') return null;
-      const n = parseFloat(val);
-      return isNaN(n) ? null : n;
-    }
-
-    async function saveExternalMockEntry() {
-      const hasScorecard = externalMockDraft.scorecardImages.length > 0;
-      const hasScore = parseOptNum(externalMockDraft.score) !== null;
-      const titleClean = externalMockDraft.title.trim();
-
-      if (!titleClean && !hasScorecard && !hasScore) {
-        alert('Please enter a Test Name or upload at least one Scorecard Screenshot.');
-        return;
-      }
-
-      const record = {
-        id: externalMockDraft.id || uid('extmock'),
-        title: titleClean || `Mock Test (${externalMockDraft.testDate || new Date().toLocaleDateString()})`,
-        sourceApp: externalMockDraft.sourceApp.trim(),
-        testDate: externalMockDraft.testDate || new Date().toISOString().slice(0, 10),
-        folderId: externalMockDraft.folderId || null,
-        durationMinutes: parseOptNum(externalMockDraft.durationMinutes),
-        score: parseOptNum(externalMockDraft.score),
-        maxMarks: parseOptNum(externalMockDraft.maxMarks),
-        percentile: parseOptNum(externalMockDraft.percentile),
-        accuracyPct: parseOptNum(externalMockDraft.accuracyPct),
-        physics: parseOptNum(externalMockDraft.physics),
-        chemistry: parseOptNum(externalMockDraft.chemistry),
-        maths: parseOptNum(externalMockDraft.maths),
-        notes: externalMockDraft.notes.trim(),
-        scorecardImages: [...externalMockDraft.scorecardImages],
-        mistakeImages: [...externalMockDraft.mistakeImages],
-        createdAt: externalMockDraft.createdAt || new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      };
-
-      await dbPut('externalMocks', record);
-      state.externalMocks = await dbGetAll('externalMocks');
-      state.modal = null;
-      render();
-    }
-
-    async function deleteExternalMockLog(id) {
-      if (!confirm('Delete this external mock record permanently?')) return;
-      await dbDelete('externalMocks', id);
-      state.externalMocks = await dbGetAll('externalMocks');
-      render();
-    }
-
-    /*************************************************************************
-     * 9. FOLDERS, BACKUP/RESTORE, CSV & TEXT EXPORTS
+     * 7. FOLDERS, BACKUP/RESTORE, CSV & TEXT EXPORTS
      *************************************************************************/
     async function createFolder(name) {
       if (!name || !name.trim()) return;
@@ -1873,14 +1698,9 @@
           await dbPut('sessions', s);
         }
       }
-      for (const em of state.externalMocks.filter((x) => x.folderId === folderId)) {
-        em.folderId = null;
-        await dbPut('externalMocks', em);
-      }
       await dbDelete('folders', folderId);
       state.folders = await dbGetAll('folders');
       state.sessions = await dbGetAll('sessions');
-      state.externalMocks = await dbGetAll('externalMocks');
       if (state.selectedFolderId === folderId) {
         state.selectedFolderId = null;
         state.route = 'home';
@@ -1926,12 +1746,11 @@
     async function exportFullBackupJson() {
       const payload = {
         app: 'JEE_CBT_Practice_Tracker',
-        version: 3,
+        version: 2,
         exportedAt: new Date().toISOString(),
         folders: await dbGetAll('folders'),
         sessions: await dbGetAll('sessions'),
-        mistakes: await dbGetAll('mistakes'),
-        externalMocks: await dbGetAll('externalMocks')
+        mistakes: await dbGetAll('mistakes')
       };
       const stamp = new Date().toISOString().slice(0, 10);
       triggerDownload(`jee-cbt-backup-${stamp}.json`, JSON.stringify(payload, null, 2), 'application/json');
@@ -1942,21 +1761,19 @@
       const text = await file.text();
       try {
         const data = JSON.parse(text);
-        if (!data || (!Array.isArray(data.sessions) && !Array.isArray(data.folders) && !Array.isArray(data.externalMocks))) {
+        if (!data || (!Array.isArray(data.sessions) && !Array.isArray(data.folders))) {
           alert('Invalid backup JSON file.');
           return;
         }
         for (const f of (data.folders || [])) await dbPut('folders', f);
         for (const s of (data.sessions || [])) await dbPut('sessions', s);
         for (const m of (data.mistakes || [])) await dbPut('mistakes', m);
-        for (const em of (data.externalMocks || [])) await dbPut('externalMocks', em);
 
         state.folders = await dbGetAll('folders');
         state.sessions = await dbGetAll('sessions');
         state.mistakes = await dbGetAll('mistakes');
-        state.externalMocks = await dbGetAll('externalMocks');
         state.modal = null;
-        alert(`Restored ${data.folders?.length || 0} folders, ${data.sessions?.length || 0} sessions, ${data.mistakes?.length || 0} mistakes, and ${data.externalMocks?.length || 0} external mocks.`);
+        alert(`Restored ${data.folders?.length || 0} folders, ${data.sessions?.length || 0} sessions, and ${data.mistakes?.length || 0} mistake logs.`);
         render();
       } catch (err) {
         alert('Failed to parse backup file: ' + err.message);
@@ -1987,8 +1804,7 @@
           marksStr
         ]);
       });
-      const csv = rows.map((r) => r.join(',')).join('
-');
+      const csv = rows.map((r) => r.join(',')).join('\n');
       const safeName = session.name.replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
       triggerDownload(`${safeName}-results.csv`, csv, 'text/csv;charset=utf-8;');
     }
@@ -2011,12 +1827,11 @@
         lines.push(`Q${String(q.number).padStart(3, '0')} (${getQuestionTypeLabel(q).padEnd(12)}) : ${formatAnswer(q).padEnd(10)} | Time: ${formatTime(q.accumulatedMs)} | ${mTxt}`);
       });
       const safeName = session.name.replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
-      triggerDownload(`${safeName}-answers.txt`, lines.join('
-'), 'text/plain;charset=utf-8;');
+      triggerDownload(`${safeName}-answers.txt`, lines.join('\n'), 'text/plain;charset=utf-8;');
     }
 
     /*************************************************************************
-     * 10. VIEWS / UI RENDERERS
+     * 8. VIEWS / UI RENDERERS
      *************************************************************************/
     function renderTopBar(title, backAction = null, rightHtml = '') {
       return `
@@ -2104,23 +1919,7 @@
             </div>
           </section>
 
-          <!-- 3. EXTERNAL MOCK TEST LOGS -->
-          <section class="card">
-            <div class="space-between">
-              <div>
-                <h2 class="card-title">External Mock Test Logs</h2>
-                <p class="muted small" style="margin:4px 0 0 0;">
-                  Record mocks taken in other apps via quick scorecard screenshots or numbers, plus mistake photos • Logged: <strong>${state.externalMocks.length}</strong>
-                </p>
-              </div>
-              <div class="flex-row">
-                <button class="btn-primary" style="min-height:36px;padding:6px 12px;font-size:13px;" onclick="openExternalMockModal()">+ Log Mock</button>
-                <button class="btn-secondary" style="min-height:36px;padding:6px 12px;font-size:13px;" onclick="goToExternalMocks()">Review (${state.externalMocks.length}) →</button>
-              </div>
-            </div>
-          </section>
-
-          <!-- 4. MISTAKE LOGS -->
+          <!-- 3. MISTAKE LOGS -->
           <section class="card">
             <div class="space-between">
               <div>
@@ -2129,145 +1928,9 @@
                   Total logged: <strong>${state.mistakes.length}</strong> • Unresolved: <strong style="color:#fca5a5;">${unresolvedMistakes}</strong>
                 </p>
               </div>
-              <div class="flex-row">
-                <button class="btn-primary" style="min-height:36px;padding:6px 12px;font-size:13px;" onclick="openMistakeModal(null, null)">+ Add Mistake</button>
-                <button class="btn-secondary" style="min-height:36px;padding:6px 12px;font-size:13px;" onclick="goToMistakeLogs()">Open Log →</button>
-              </div>
+              <button class="btn-secondary" onclick="goToMistakeLogs()">Open Mistake Log →</button>
             </div>
           </section>
-        </main>
-      `;
-    }
-
-    /* ---------------- EXTERNAL MOCK TEST LOGS PAGE ---------------- */
-    function renderExternalMocksPage() {
-      const fId = state.externalMockFilterFolder;
-      const list = state.externalMocks
-        .filter((m) => !fId || m.folderId === fId)
-        .sort((a, b) => (b.testDate || '').localeCompare(a.testDate || '') || new Date(b.createdAt) - new Date(a.createdAt));
-
-      const scoredMocks = list.filter((m) => m.score !== null && m.maxMarks !== null && m.maxMarks > 0);
-      const avgPct = scoredMocks.length > 0
-        ? roundMarks(scoredMocks.reduce((sum, m) => sum + ((m.score / m.maxMarks) * 100), 0) / scoredMocks.length)
-        : null;
-      const totalMistakePhotos = list.reduce((sum, m) => sum + ((m.mistakeImages || []).length), 0);
-
-      return `
-        ${renderTopBar('External Mock Logs (' + list.length + ')', 'goHome()', `
-          <button class="btn-primary" style="min-height:36px;padding:6px 12px;font-size:13px;" onclick="openExternalMockModal()">+ Log External Mock</button>
-        `)}
-        <main class="container">
-          <!-- Summary & Folder Filter -->
-          <div class="card">
-            <div class="grid-3">
-              <div class="stat-box">
-                <div class="stat-label">Mocks Logged</div>
-                <div class="stat-val">${list.length}</div>
-              </div>
-              <div class="stat-box">
-                <div class="stat-label">Avg Score %</div>
-                <div class="stat-val" style="color:#60a5fa;">${avgPct !== null ? avgPct + '%' : '—'}</div>
-              </div>
-              <div class="stat-box">
-                <div class="stat-label">Mistake Screenshots</div>
-                <div class="stat-val" style="color:#fbbf24;">${totalMistakePhotos}</div>
-              </div>
-            </div>
-            ${state.folders.length > 0 ? `
-              <div class="mt-3">
-                <label>Filter by Folder</label>
-                <select onchange="setExternalMockFolderFilter(this.value)">
-                  <option value="">All Folders</option>
-                  ${state.folders.map((f) => `<option value="${f.id}" ${fId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
-                </select>
-              </div>
-            ` : ''}
-          </div>
-
-          ${list.length === 0 ? `
-            <div class="card" style="text-align:center;padding:32px 16px;">
-              <p class="muted">No external mock tests recorded yet. You can upload just a scorecard screenshot or enter numbers manually.</p>
-              <button class="btn-primary mt-2" onclick="openExternalMockModal()">+ Log External Mock</button>
-            </div>
-          ` : list.map((m) => {
-            const hasScore = m.score !== null && m.score !== undefined;
-            const hasMax = m.maxMarks !== null && m.maxMarks !== undefined && m.maxMarks > 0;
-            const pct = (hasScore && hasMax) ? roundMarks((m.score / m.maxMarks) * 100) : null;
-            const hasSubj = m.physics !== null || m.chemistry !== null || m.maths !== null;
-            const folder = state.folders.find((f) => f.id === m.folderId);
-            const scImgs = m.scorecardImages || [];
-            const mstImgs = m.mistakeImages || [];
-
-            return `
-              <div class="card">
-                <div class="space-between">
-                  <div>
-                    <div class="flex-row">
-                      <strong style="font-size:16px;">${escapeHtml(m.title)}</strong>
-                      ${m.sourceApp ? `<span class="badge badge-blue">${escapeHtml(m.sourceApp)}</span>` : ''}
-                      ${folder ? `<span class="badge">📁 ${escapeHtml(folder.name)}</span>` : ''}
-                      ${m.percentile !== null && m.percentile !== undefined ? `<span class="badge badge-green">${m.percentile} %ile</span>` : ''}
-                    </div>
-                    <div class="small muted mt-2">
-                      Date: <strong>${escapeHtml(m.testDate || '')}</strong>
-                      ${m.durationMinutes ? ` • Duration: <span class="mono">${m.durationMinutes} min</span>` : ''}
-                      ${m.accuracyPct !== null && m.accuracyPct !== undefined ? ` • Accuracy: <strong>${m.accuracyPct}%</strong>` : ''}
-                    </div>
-                  </div>
-                  ${hasScore ? `
-                    <div style="text-align:right;">
-                      <div class="mono" style="font-size:18px;font-weight:700;color:#60a5fa;">${m.score}${hasMax ? ' / ' + m.maxMarks : ''}</div>
-                      ${pct !== null ? `<div class="small muted">${pct}%</div>` : ''}
-                    </div>
-                  ` : `<span class="badge badge-yellow">Screenshot Record</span>`}
-                </div>
-
-                ${hasSubj ? `
-                  <div class="grid-3 mt-2">
-                    <div class="stat-box" style="padding:6px 10px;"><div class="stat-label">Physics</div><div class="mono" style="font-weight:700;">${m.physics ?? '—'}</div></div>
-                    <div class="stat-box" style="padding:6px 10px;"><div class="stat-label">Chemistry</div><div class="mono" style="font-weight:700;">${m.chemistry ?? '—'}</div></div>
-                    <div class="stat-box" style="padding:6px 10px;"><div class="stat-label">Maths</div><div class="mono" style="font-weight:700;">${m.maths ?? '—'}</div></div>
-                  </div>
-                ` : ''}
-
-                ${m.notes ? `
-                  <div class="mt-2" style="background:var(--bg-base);padding:10px;border-radius:6px;border:1px solid var(--border);white-space:pre-wrap;">${escapeHtml(m.notes)}</div>
-                ` : ''}
-
-                ${scImgs.length > 0 ? `
-                  <div class="mt-3">
-                    <div class="small muted" style="font-weight:600;">Scorecard / Summary Screenshots (${scImgs.length})</div>
-                    <div class="img-thumb-grid">
-                      ${scImgs.map((src, idx) => `
-                        <div class="img-thumb-wrap">
-                          <img src="${src}" alt="Scorecard ${idx + 1}" onclick="openDirectLightbox('${src.replace(/'/g, "\'")}', 'Scorecard Screenshot ${idx + 1}')" />
-                        </div>
-                      `).join('')}
-                    </div>
-                  </div>
-                ` : ''}
-
-                ${mstImgs.length > 0 ? `
-                  <div class="mt-3">
-                    <div class="small" style="font-weight:600;color:#fca5a5;">Mistake Screenshots (${mstImgs.length})</div>
-                    <div class="img-thumb-grid">
-                      ${mstImgs.map((src, idx) => `
-                        <div class="img-thumb-wrap" style="border-color:rgba(239,68,68,0.6);">
-                          <img src="${src}" alt="Mistake ${idx + 1}" onclick="openDirectLightbox('${src.replace(/'/g, "\'")}', 'Mock Mistake Screenshot ${idx + 1}')" />
-                        </div>
-                      `).join('')}
-                    </div>
-                  </div>
-                ` : ''}
-
-                <div class="flex-row mt-3 pt-2" style="border-top:1px solid var(--border);">
-                  <button class="btn-secondary" style="min-height:36px;padding:6px 12px;font-size:13px;" onclick="openExternalMockModal('${m.id}')">Edit / Add Photos</button>
-                  <button class="btn-secondary" style="min-height:36px;padding:6px 12px;font-size:13px;" onclick="openMistakeFromExternalMock('${m.id}')">+ Log Detailed Mistake</button>
-                  <button class="btn-danger" style="min-height:36px;padding:6px 12px;font-size:13px;" onclick="deleteExternalMockLog('${m.id}')">Delete</button>
-                </div>
-              </div>
-            `;
-          }).join('')}
         </main>
       `;
     }
@@ -2579,6 +2242,7 @@
         `;
       }
 
+      // Numerical input mode
       const valStr = q.answer !== null && q.answer !== undefined ? String(q.answer) : '';
       return `
         <div>
@@ -2899,11 +2563,10 @@
                 </select>
               </div>
               <div>
-                <label>Session / Mock</label>
+                <label>Session</label>
                 <select onchange="setMistakeFilter('sessionId', this.value)">
-                  <option value="">All Sessions & Mocks</option>
+                  <option value="">All Sessions</option>
                   ${state.sessions.map((s) => `<option value="${s.id}" ${f.sessionId === s.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}
-                  ${state.externalMocks.map((em) => `<option value="${em.id}" ${f.sessionId === em.id ? 'selected' : ''}>[External] ${escapeHtml(em.title)}</option>`).join('')}
                 </select>
               </div>
               <div class="grid-2">
@@ -2927,12 +2590,9 @@
           ${filtered.length === 0 ? `
             <div class="card" style="text-align:center;padding:32px 16px;">
               <p class="muted">No mistake entries match the current filters.</p>
-              <button class="btn-primary mt-2" onclick="openMistakeModal(null, null)">+ Add Mistake with Photo</button>
             </div>
           ` : filtered.map((m) => {
             const linkedSess = state.sessions.find((s) => s.id === m.sessionId);
-            const linkedExt = !linkedSess ? state.externalMocks.find((em) => em.id === m.sessionId) : null;
-            const sourceLabel = linkedSess ? linkedSess.name : (linkedExt ? linkedExt.title : (m.sessionName || 'Manual Entry'));
             return `
               <div class="card" style="border-left: 4px solid ${m.resolved ? '#16a34a' : '#ef4444'};">
                 <div class="space-between">
@@ -2946,23 +2606,22 @@
                 </div>
 
                 <div class="mt-2 small muted">
-                  Source: <strong>${escapeHtml(sourceLabel)}</strong>
+                  Source: <strong>${escapeHtml(linkedSess ? linkedSess.name : (m.sessionName || 'Deleted/Manual Session'))}</strong>
                   ${m.questionNumber ? ` • Question <strong>#${m.questionNumber}</strong>` : ''}
+                  ${!linkedSess && m.sessionId ? ` <span class="badge">Original session deleted</span>` : ''}
                   • Revisited: <strong>${m.revisitCount || 0}x</strong>
                 </div>
 
-                ${(m.yourAnswer || m.correctAnswer) ? `
-                  <div class="grid-2 mt-2">
-                    <div class="stat-box" style="padding:8px 10px;">
-                      <div class="stat-label">Your Answer</div>
-                      <div class="mono" style="font-weight:700;color:#fca5a5;">${escapeHtml(m.yourAnswer || '—')}</div>
-                    </div>
-                    <div class="stat-box" style="padding:8px 10px;">
-                      <div class="stat-label">Correct Answer</div>
-                      <div class="mono" style="font-weight:700;color:#86efac;">${escapeHtml(m.correctAnswer || '—')}</div>
-                    </div>
+                <div class="grid-2 mt-2">
+                  <div class="stat-box" style="padding:8px 10px;">
+                    <div class="stat-label">Your Answer</div>
+                    <div class="mono" style="font-weight:700;color:#fca5a5;">${escapeHtml(m.yourAnswer || '—')}</div>
                   </div>
-                ` : ''}
+                  <div class="stat-box" style="padding:8px 10px;">
+                    <div class="stat-label">Correct Answer</div>
+                    <div class="mono" style="font-weight:700;color:#86efac;">${escapeHtml(m.correctAnswer || '—')}</div>
+                  </div>
+                </div>
 
                 ${m.notes ? `
                   <div class="mt-2" style="background:var(--bg-base);padding:10px;border-radius:6px;border:1px solid var(--border);white-space:pre-wrap;">${escapeHtml(m.notes)}</div>
@@ -2983,7 +2642,7 @@
                   <button class="btn-secondary" style="min-height:36px;padding:6px 12px;font-size:13px;" onclick="toggleMistakeResolved('${m.id}')">
                     ${m.resolved ? 'Reopen Mistake' : 'Mark Resolved'}
                   </button>
-                  <button class="btn-secondary" style="min-height:36px;padding:6px 12px;font-size:13px;" onclick="openMistakeModal(null, null, '${m.id}')">Edit / Add Photo</button>
+                  <button class="btn-secondary" style="min-height:36px;padding:6px 12px;font-size:13px;" onclick="openMistakeModal(null, null, '${m.id}')">Edit</button>
                   ${linkedSess ? `<button class="btn-ghost" style="min-height:36px;font-size:13px;" onclick="openSessionResults('${linkedSess.id}')">Open Session</button>` : ''}
                   <button class="btn-danger" style="min-height:36px;padding:6px 12px;font-size:13px;" onclick="deleteMistakeEntry('${m.id}')">Delete</button>
                 </div>
@@ -3044,133 +2703,6 @@
               <div class="flex-row mt-4" style="justify-content:flex-end;">
                 <button class="btn-secondary" onclick="closeModal()">Return to Test</button>
                 <button class="btn-primary" onclick="finalizeTestSubmission(false)">Confirm Submit</button>
-              </div>
-            </div>
-          </div>
-        `;
-      }
-
-      if (type === 'external-mock-form') {
-        return `
-          <div class="modal-backdrop">
-            <div class="modal-box">
-              <div class="space-between mb-2">
-                <h3 style="margin:0;">${data.isEdit ? 'Edit External Mock Log' : 'Log External Mock Test'}</h3>
-                <button class="btn-ghost" onclick="closeModal()">✕</button>
-              </div>
-
-              <!-- Quick Screenshot-First Option -->
-              <div class="upload-box mb-3" style="border-color:rgba(59,130,246,0.55);">
-                <label style="color:#93c5fd;margin-bottom:4px;">1. Scorecard / Summary Screenshots (Optional — skip typing numbers below if you just want to save screenshots)</label>
-                <input type="file" accept="image/*" multiple onchange="handleExtScorecardUpload(this.files)" style="padding:8px;" />
-                ${externalMockDraft.scorecardImages.length > 0 ? `
-                  <div class="img-thumb-grid">
-                    ${externalMockDraft.scorecardImages.map((src, idx) => `
-                      <div style="display:flex;flex-direction:column;gap:4px;">
-                        <div class="img-thumb-wrap">
-                          <img src="${src}" alt="Scorecard ${idx + 1}" />
-                          <button type="button" class="img-thumb-del" onclick="removeExtScorecardImage(${idx})">✕</button>
-                        </div>
-                        <button type="button" class="btn-secondary" style="min-height:28px;padding:2px 6px;font-size:11px;" onclick="openCropperModal('ext-scorecard', ${idx})">Crop</button>
-                      </div>
-                    `).join('')}
-                  </div>
-                ` : ''}
-              </div>
-
-              <!-- Mistake Screenshots Inside External Mock -->
-              <div class="upload-box mb-3" style="border-color:rgba(239,68,68,0.5);">
-                <label style="color:#fca5a5;margin-bottom:4px;">2. Mistake Question Screenshots from This Mock (Optional — attach as many as needed)</label>
-                <input type="file" accept="image/*" multiple onchange="handleExtMistakeUpload(this.files)" style="padding:8px;" />
-                ${externalMockDraft.mistakeImages.length > 0 ? `
-                  <div class="img-thumb-grid">
-                    ${externalMockDraft.mistakeImages.map((src, idx) => `
-                      <div style="display:flex;flex-direction:column;gap:4px;">
-                        <div class="img-thumb-wrap" style="border-color:rgba(239,68,68,0.65);">
-                          <img src="${src}" alt="Mock Mistake ${idx + 1}" />
-                          <button type="button" class="img-thumb-del" onclick="removeExtMistakeImage(${idx})">✕</button>
-                        </div>
-                        <button type="button" class="btn-secondary" style="min-height:28px;padding:2px 6px;font-size:11px;" onclick="openCropperModal('ext-mistake', ${idx})">Crop</button>
-                      </div>
-                    `).join('')}
-                  </div>
-                ` : ''}
-              </div>
-
-              <div class="grid-2">
-                <div>
-                  <label>Test Name (Optional if screenshot added)</label>
-                  <input type="text" value="${escapeHtml(externalMockDraft.title)}" placeholder="e.g., NTA Abhyas Full Test 12" oninput="externalMockDraft.title = this.value" />
-                </div>
-                <div>
-                  <label>App / Source (Optional)</label>
-                  <input type="text" value="${escapeHtml(externalMockDraft.sourceApp)}" placeholder="e.g., NTA Abhyas, Marks, Coaching" oninput="externalMockDraft.sourceApp = this.value" />
-                </div>
-              </div>
-
-              <div class="grid-2 mt-2">
-                <div>
-                  <label>Test Date</label>
-                  <input type="date" value="${escapeHtml(externalMockDraft.testDate)}" onchange="externalMockDraft.testDate = this.value" />
-                </div>
-                <div>
-                  <label>Folder (Optional)</label>
-                  <select onchange="externalMockDraft.folderId = this.value">
-                    <option value="" ${!externalMockDraft.folderId ? 'selected' : ''}>None</option>
-                    ${state.folders.map((f) => `<option value="${f.id}" ${externalMockDraft.folderId === f.id ? 'selected' : ''}>${escapeHtml(f.name)}</option>`).join('')}
-                  </select>
-                </div>
-              </div>
-
-              <div class="grid-3 mt-2">
-                <div>
-                  <label>Score (Optional)</label>
-                  <input type="number" step="any" value="${escapeHtml(externalMockDraft.score)}" placeholder="e.g., 196" oninput="externalMockDraft.score = this.value" />
-                </div>
-                <div>
-                  <label>Max Marks (Optional)</label>
-                  <input type="number" step="any" value="${escapeHtml(externalMockDraft.maxMarks)}" placeholder="e.g., 300" oninput="externalMockDraft.maxMarks = this.value" />
-                </div>
-                <div>
-                  <label>Duration (Mins)</label>
-                  <input type="number" min="0" value="${escapeHtml(externalMockDraft.durationMinutes)}" placeholder="180" oninput="externalMockDraft.durationMinutes = this.value" />
-                </div>
-              </div>
-
-              <div class="grid-2 mt-2">
-                <div>
-                  <label>Percentile (Optional)</label>
-                  <input type="number" step="any" value="${escapeHtml(externalMockDraft.percentile)}" placeholder="e.g., 99.12" oninput="externalMockDraft.percentile = this.value" />
-                </div>
-                <div>
-                  <label>Accuracy % (Optional)</label>
-                  <input type="number" step="any" value="${escapeHtml(externalMockDraft.accuracyPct)}" placeholder="e.g., 85" oninput="externalMockDraft.accuracyPct = this.value" />
-                </div>
-              </div>
-
-              <div class="grid-3 mt-2">
-                <div>
-                  <label>Physics Marks</label>
-                  <input type="number" step="any" value="${escapeHtml(externalMockDraft.physics)}" oninput="externalMockDraft.physics = this.value" />
-                </div>
-                <div>
-                  <label>Chemistry Marks</label>
-                  <input type="number" step="any" value="${escapeHtml(externalMockDraft.chemistry)}" oninput="externalMockDraft.chemistry = this.value" />
-                </div>
-                <div>
-                  <label>Maths Marks</label>
-                  <input type="number" step="any" value="${escapeHtml(externalMockDraft.maths)}" oninput="externalMockDraft.maths = this.value" />
-                </div>
-              </div>
-
-              <div class="mt-2">
-                <label>Notes & Takeaways (Optional)</label>
-                <textarea rows="3" placeholder="What went wrong, pacing notes, weak chapters..." oninput="externalMockDraft.notes = this.value">${escapeHtml(externalMockDraft.notes)}</textarea>
-              </div>
-
-              <div class="flex-row mt-4" style="justify-content:flex-end;">
-                <button type="button" class="btn-secondary" onclick="closeModal()">Cancel</button>
-                <button type="button" class="btn-primary" onclick="saveExternalMockEntry()">Save Mock Log</button>
               </div>
             </div>
           </div>
@@ -3352,29 +2884,10 @@
                 <button class="btn-ghost" onclick="closeModal()">✕</button>
               </div>
 
-              <!-- Photo Upload & Crop at Top for Instant Mistake Capture -->
-              <div class="upload-box mb-3" style="border-color:rgba(59,130,246,0.5);">
-                <label style="color:#93c5fd;margin-bottom:4px;">Question / Solution Photos (Upload from Gallery or Camera — multiple allowed)</label>
-                <input type="file" accept="image/*" multiple onchange="handleMistakeImageUpload(this.files)" style="padding:8px;" />
-                ${mistakeDraft.images.length > 0 ? `
-                  <div class="img-thumb-grid">
-                    ${mistakeDraft.images.map((src, idx) => `
-                      <div style="display:flex;flex-direction:column;gap:4px;">
-                        <div class="img-thumb-wrap">
-                          <img src="${src}" alt="Attachment ${idx + 1}" />
-                          <button type="button" class="img-thumb-del" onclick="removeDraftImage(${idx})">✕</button>
-                        </div>
-                        <button type="button" class="btn-secondary" style="min-height:28px;padding:2px 6px;font-size:11px;" onclick="openCropperModal('mistake', ${idx})">Crop</button>
-                      </div>
-                    `).join('')}
-                  </div>
-                ` : ''}
-              </div>
-
               <div class="grid-2">
                 <div>
                   <label>Your Answer</label>
-                  <input type="text" value="${escapeHtml(mistakeDraft.yourAnswer)}" placeholder="e.g., A or 12" oninput="mistakeDraft.yourAnswer = this.value" />
+                  <input type="text" value="${escapeHtml(mistakeDraft.yourAnswer)}" oninput="mistakeDraft.yourAnswer = this.value" />
                 </div>
                 <div>
                   <label>Correct Answer (Optional)</label>
@@ -3405,6 +2918,24 @@
                 <textarea rows="3" placeholder="Write key takeaway, formula missed, or trap..." oninput="mistakeDraft.notes = this.value">${escapeHtml(mistakeDraft.notes)}</textarea>
               </div>
 
+              <div class="mt-2">
+                <label>Attach Question Photos / Screenshots (Multiple allowed)</label>
+                <input type="file" accept="image/*" multiple onchange="handleMistakeImageUpload(this.files)" style="padding:8px;" />
+                ${mistakeDraft.images.length > 0 ? `
+                  <div class="img-thumb-grid">
+                    ${mistakeDraft.images.map((src, idx) => `
+                      <div style="display:flex;flex-direction:column;gap:4px;">
+                        <div class="img-thumb-wrap">
+                          <img src="${src}" alt="Attachment ${idx + 1}" />
+                          <button type="button" class="img-thumb-del" onclick="removeDraftImage(${idx})">✕</button>
+                        </div>
+                        <button type="button" class="btn-secondary" style="min-height:28px;padding:2px 6px;font-size:11px;" onclick="openCropperModal(${idx})">Crop</button>
+                      </div>
+                    `).join('')}
+                  </div>
+                ` : ''}
+              </div>
+
               <div class="mt-3">
                 <label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--text-primary);">
                   <input type="checkbox" ${mistakeDraft.resolved ? 'checked' : ''} onchange="mistakeDraft.resolved = this.checked" style="width:18px;height:18px;" />
@@ -3425,7 +2956,7 @@
         return `
           <div class="modal-backdrop">
             <div class="modal-box">
-              <h3 style="margin-top:0;">Crop Screenshot / Photo</h3>
+              <h3 style="margin-top:0;">Crop Question Image</h3>
               <p class="small muted">Drag across the image to select the region to keep.</p>
               <div class="crop-canvas-wrap">
                 <canvas id="crop-canvas"></canvas>
@@ -3444,7 +2975,7 @@
           <div class="modal-backdrop" onclick="closeModal()">
             <div class="modal-box" style="max-width:760px;padding:10px;" onclick="event.stopPropagation()">
               <div class="space-between mb-2">
-                <strong>${escapeHtml(data.title || 'Attachment')}</strong>
+                <strong>Question Attachment</strong>
                 <button class="btn-ghost" onclick="closeModal()">✕ Close</button>
               </div>
               <img src="${data.src}" style="width:100%;height:auto;border-radius:6px;display:block;" />
@@ -3461,7 +2992,7 @@
                 <h3 style="margin:0;">Backup & Device Transfer</h3>
                 <button class="btn-ghost" onclick="closeModal()">✕</button>
               </div>
-              <p class="small muted">All data (including mistake photos and external mock screenshots) is stored locally on this device in IndexedDB. Export a JSON backup regularly to move data across devices.</p>
+              <p class="small muted">All data is stored locally on this device in IndexedDB. Export a JSON backup regularly to move data across devices or prevent browser data loss.</p>
               <div style="display:flex;flex-direction:column;gap:10px;" class="mt-3">
                 <button class="btn-primary" onclick="exportFullBackupJson()">Download Full Backup (.json)</button>
                 <div class="stat-box">
@@ -3493,7 +3024,7 @@
     }
 
     /*************************************************************************
-     * 11. EVENT HANDLERS & NAVIGATION GLUE
+     * 9. EVENT HANDLERS & NAVIGATION GLUE
      *************************************************************************/
     function render() {
       const root = document.getElementById('app');
@@ -3504,7 +3035,6 @@
       else if (state.route === 'results') html = renderResults();
       else if (state.route === 'folder') html = renderFolderView();
       else if (state.route === 'mistakes') html = renderMistakeLogs();
-      else if (state.route === 'external-mocks') html = renderExternalMocksPage();
 
       html += renderModal();
       root.innerHTML = html;
@@ -3518,7 +3048,6 @@
     window.goHome = () => { state.route = 'home'; render(); };
     window.goToCreateSession = () => { state.route = 'create'; render(); };
     window.goToMistakeLogs = () => { state.route = 'mistakes'; render(); };
-    window.goToExternalMocks = () => { state.route = 'external-mocks'; render(); };
     window.openFolderView = (id) => { state.selectedFolderId = id; state.route = 'folder'; render(); };
     window.openSessionResults = (id) => { state.selectedSessionId = id; state.route = 'results'; render(); };
     window.closeModal = () => { state.modal = null; render(); };
@@ -3674,7 +3203,6 @@
 
     window.setFolderSort = (val) => { state.folderSort = val; render(); };
     window.setMistakeFilter = (key, val) => { state.mistakeFilters[key] = val; render(); };
-    window.setExternalMockFolderFilter = (val) => { state.externalMockFilterFolder = val; render(); };
 
     window.markMistakeRevisited = async (id) => {
       const m = state.mistakes.find((x) => x.id === id);
@@ -3707,34 +3235,16 @@
       render();
     };
 
-    window.removeExtScorecardImage = (idx) => {
-      externalMockDraft.scorecardImages.splice(idx, 1);
+    window.cancelCrop = () => {
+      cropState = null;
+      state.modal = { type: 'mistake-form', data: { isEdit: !!mistakeDraft.createdAt } };
       render();
-    };
-
-    window.removeExtMistakeImage = (idx) => {
-      externalMockDraft.mistakeImages.splice(idx, 1);
-      render();
-    };
-
-    window.openMistakeFromExternalMock = (extId) => {
-      const em = state.externalMocks.find((x) => x.id === extId);
-      openMistakeModal(null, null, null, {
-        externalMockId: em ? em.id : null,
-        sessionName: em ? em.title : 'External Mock'
-      });
     };
 
     window.openImageLightbox = (mistakeId, imgIdx) => {
       const m = state.mistakes.find((x) => x.id === mistakeId);
       if (!m || !m.images[imgIdx]) return;
-      state.modal = { type: 'lightbox', data: { src: m.images[imgIdx], title: 'Mistake Question Attachment' } };
-      render();
-    };
-
-    window.openDirectLightbox = (src, title) => {
-      if (!src) return;
-      state.modal = { type: 'lightbox', data: { src, title } };
+      state.modal = { type: 'lightbox', data: { src: m.images[imgIdx] } };
       render();
     };
 
@@ -3763,7 +3273,7 @@
     });
 
     /*************************************************************************
-     * 12. INITIALIZATION & SERVICE WORKER REGISTRATION
+     * 10. INITIALIZATION & SERVICE WORKER REGISTRATION
      *************************************************************************/
     async function initApp() {
       if ('serviceWorker' in navigator) {
@@ -3777,7 +3287,6 @@
       state.folders = await dbGetAll('folders');
       state.sessions = await dbGetAll('sessions');
       state.mistakes = await dbGetAll('mistakes');
-      state.externalMocks = await dbGetAll('externalMocks');
       state.activeSession = await dbGet('activeSession', 'active');
 
       if (state.activeSession) {
