@@ -5,3 +5,4 @@ For an easier handling of multiple tests, you can create folders (eg. maths, phy
 The website allows single correct, multi correct, numericals, decimal answers. And you have the liberty to choose how to answer which question.
 We have options for timer settings: time limit for each question, time limit for full session, or both, and if you want to solve without time limit we offer that too. And you can set how much time you need.
 To make it easier for you to log your mistakes we have the folder for mistakes, you can upload the question and the solution as well or you can just describe it in the note as you wish. Also you can describe the type of error it was.
+Caution: Do not clear the browser history without downloading the backup of your data, your data once lost can never be gained back
