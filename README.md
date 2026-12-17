@@ -1,4 +1,4 @@
-If you have a external source of material to solve but you also want to use it as a mock test material.
+If you have an external source of material to solve but you also want to use it as a mock test material.
 You can use our offline website (your data is stored in your device locally and will not be sent to any of our servers).
 This website allows you to solve the external material as a mock test in NTA style. You have all the liberty to deciding what answer is right or wrong. Also the liberty to create your own marking scheme.
 For an easier handling of multiple tests, you can create folders (eg. maths, physics, etc) and put corresponding tests in it.
